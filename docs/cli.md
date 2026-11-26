@@ -27,6 +27,7 @@ day-2 operations (sizing, fsync, restart) see [ops.md](ops.md).
    - [`batch`](#batch)
    - [`stats`](#stats)
    - [`ping`](#ping)
+   - [`backup`](#backup)
 8. [Recipes](#recipes)
 
 ---
@@ -484,6 +485,52 @@ Health-check the server. Writes `pong` to **stdout** on success.
 ```
 little-db ping [global flags]
 ```
+
+---
+
+## `backup`
+
+Create a hot, point-in-time backup at `TARGET`. In the default online
+mode the target is a path on the **server's** filesystem and the snapshot
+is taken by the running server, so normal reads and writes continue.
+
+### Synopsis
+
+```
+little-db backup [global flags] --target TARGET
+little-db backup [global flags] TARGET
+little-db backup --data-dir SOURCE --target TARGET   # direct/offline
+little-db backup SOURCE TARGET                       # cp-style offline
+```
+
+Accepted target flags: `--target`, `--target-dir`, `--to`, `--dest`,
+`--destination`, `--out`, `--output`, `--dir`, `--path`, `--backup-dir`.
+Accepted source flags: `--data-dir`, `--src`, `--source`, `--from`.
+
+`backup` also answers to the aliases `hot-backup`, `snapshot` and
+`checkpoint`, and tolerates a nested `create`/`export` verb
+(e.g. `little-db snapshot create ...`).
+
+### Examples
+
+```bash
+# Online against a running server.
+little-db backup --addr 127.0.0.1:4242 --target /var/backups/db/2026-11-26
+
+# Target as a positional argument.
+little-db backup --addr 127.0.0.1:4242 /var/backups/db/2026-11-26
+
+# Direct copy of a stopped data directory.
+little-db backup --data-dir /var/lib/little-db --target /backups/offline-1
+```
+
+### Exit codes
+
+`0` on success; `3` when the target already contains a database or is
+otherwise non-empty (`BAD_REQUEST` over the wire); `1` for transport or
+I/O failures; `2` for bad flags / missing target. See
+[`docs/ops.md` §9](ops.md#9-backup) for the snapshot guarantees and
+recovery behavior.
 
 ---
 

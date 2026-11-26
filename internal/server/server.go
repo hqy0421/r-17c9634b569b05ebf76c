@@ -433,6 +433,16 @@ func (s *Server) dispatchOnce(conn net.Conn, req wire.Request) (wire.Status, err
 		st := s.db.Stats()
 		return wire.StatusOK, s.writeFrame(conn, uint8(wire.StatusOK), wire.EncodeStatsOK(st.KeyCount, st.BytesOnDisk))
 
+	case *wire.BackupRequest:
+		target := r.ResolvedTarget()
+		if target == "" {
+			return wire.StatusBadRequest, s.writeError(conn, wire.StatusBadRequest, "backup target directory is required")
+		}
+		if err := s.db.BackupTo(target); err != nil {
+			return s.writeEngineErr(conn, err)
+		}
+		return wire.StatusOK, s.writeFrame(conn, uint8(wire.StatusOK), nil)
+
 	case *wire.ReadKeyRangeRequest:
 		return s.handleRange(conn, r)
 	}
@@ -570,7 +580,8 @@ func classifyEngineErr(err error) (wire.Status, string) {
 		errors.Is(err, engine.ErrKeyTooLarge),
 		errors.Is(err, engine.ErrValueTooLarge),
 		errors.Is(err, engine.ErrBatchTooLarge),
-		errors.Is(err, engine.ErrInvalidBatchEntry):
+		errors.Is(err, engine.ErrInvalidBatchEntry),
+		errors.Is(err, engine.ErrBackupTargetExists):
 		// These shouldn't normally fire — wire validation rejects the
 		// same conditions earlier. Defensive mapping for the case
 		// where wire limits are looser than engine limits.

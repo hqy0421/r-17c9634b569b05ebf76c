@@ -224,20 +224,90 @@ Good enough for capacity dashboards; not a billing source of truth.
 
 ## 9. Backup
 
-little-db has no built-in backup. The on-disk format is stable enough
-that a file-level copy of the data directory while the server is **stopped**
-is a full backup. To back up a running server:
+little-db has a built-in **hot backup** that captures one definite
+point-in-time snapshot while the server keeps serving reads and writes.
 
-1. Pause writes at the application layer.
-2. `little-db stats` to record the current `KeyCount` / `BytesOnDisk`.
-3. `cp -R /var/lib/little-db /backup/...` (or `rsync`, or your snapshot
-   tool of choice).
-4. Resume writes.
+### 9.1 Online hot backup (preferred)
 
-Hot backup of a running server without write-pause is **not safe** —
-the active segment file is being appended to and the manifest can
-rotate underneath you. There is no WAL-shipping or snapshot endpoint on
-`main`.
+Run the CLI against the live server. `--target` is a path on the
+**server's** filesystem (the snapshot is taken by the server process):
+
+```sh
+little-db backup --addr 127.0.0.1:4242 \
+  --target /var/backups/little-db/2026-11-26
+```
+
+The command returns only after the snapshot has been atomically published.
+The target directory must not already contain a database (or any other
+files): a non-empty target is refused rather than overwritten.
+
+You can also invoke the engine directly from Go:
+
+```go
+if err := db.BackupTo("/var/backups/little-db/2026-11-26"); err != nil {
+    // errors.Is(err, engine.ErrBackupTargetExists) when target is non-empty
+}
+// context-aware / cancellation-capable form:
+err := db.BackupContext(ctx, "/var/backups/little-db/2026-11-26")
+```
+
+### 9.2 What the snapshot guarantees
+
+- **One point in time.** Backup opens independent read-only file
+  descriptors for every live segment under the segment lock and copies
+  fixed prefixes captured at that instant. Writes, segment rotation and
+  compaction that happen during the copy cannot change the captured id
+  set or bytes. Duplicated descriptors pin the underlying inodes, so a
+  compactor that closes and unlinks retired segment files mid-backup does
+  not affect the copy.
+- **Deleted keys stay deleted.** Tombstones and older records are copied
+  together and reconstructed through normal recovery, so deleted or
+  overwritten values cannot reappear.
+- **Torn active tail is safe.** Writers never stop; the copied active
+  segment can end in a partially flushed record. The backup writes its own
+  `MANIFEST` naming that segment as active, so opening the backup runs the
+  standard recovery and truncates the torn trailing record. Every write
+  that had already returned to its caller was flushed to the kernel
+  before its reply, so a write set that was quiesced and acknowledged
+  before invoking backup is fully present.
+- **No half-published backup.** Data and `MANIFEST` are written and
+  fsync'd into a private sibling staging directory
+  (`.little-db-backup-stage-*`) and only then atomically renamed onto the
+  requested target. Failure or cancellation removes the staging
+  directory; the requested target never appears half-written and an
+  existing target is never mutated. A `BACKUP` completion marker is
+  written before publication.
+- **Independently startable.** The published directory contains its own
+  `MANIFEST` and segment files and no reference to the source directory,
+  flock or file descriptors. Stop the source and start another server on
+  the backup directory:
+
+```sh
+little-db serve --addr 127.0.0.1:4243 \
+  --data-dir /var/backups/little-db/2026-11-26
+```
+
+`engine.VerifyBackup(dir)` (or `IsCompleteBackup(dir)`) performs a
+structural check of a published backup; `engine.OpenBackup(dir)` opens it
+with default options.
+
+### 9.3 Offline / stopped-directory copy
+
+With the server stopped, either a plain file copy or the direct CLI mode
+works:
+
+```sh
+little-db backup --data-dir /var/lib/little-db \
+  --target /var/backups/little-db/offline-1
+# cp-style:
+little-db backup /var/lib/little-db /var/backups/little-db/offline-2
+```
+
+A file-level `cp -R` / `rsync` of the data directory is also a full backup
+when the process is stopped. Do **not** use `--data-dir` direct mode
+against a live, locked data directory while writes are in flight; use the
+`--addr` online path instead. There is still no WAL-shipping or
+incremental snapshot stream on `main`; each backup is a full copy.
 
 ---
 

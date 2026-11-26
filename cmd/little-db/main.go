@@ -75,6 +75,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runStats(rest, stdout, stderr)
 	case "ping":
 		return runPing(rest, stdout, stderr)
+	case "backup", "hot-backup", "snapshot", "checkpoint":
+		return runBackup(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return exitOK
@@ -97,6 +99,8 @@ Subcommands:
   batch    Submit a batch (NDJSON on stdin with "-")
   stats    Print server stats
   ping     Health-check the server
+  backup   Hot-backup the database to a target directory (online via --addr,
+           or direct/offline via --data-dir)
 
 Run "little-db <subcommand> --help" for subcommand flags.`)
 }

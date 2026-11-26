@@ -248,6 +248,35 @@ func (c *Client) Stats() (keyCount, bytesOnDisk uint64, err error) {
 	return wire.DecodeStatsOK(body)
 }
 
+// Backup asks the connected server to perform a hot backup of its engine
+// into target, which is a path on the SERVER's filesystem. The server
+// performs an atomic snapshot publish; a target that already contains data
+// is rejected.
+func (c *Client) Backup(target string) error {
+	status, body, err := c.roundTripUnary(&wire.BackupRequest{Target: target})
+	if err != nil {
+		return err
+	}
+	return statusToErr(status, body)
+}
+
+// BackupTo is an alias for Backup.
+func (c *Client) BackupTo(target string) error { return c.Backup(target) }
+
+// Snapshot is an alias for Backup.
+func (c *Client) Snapshot(target string) error { return c.Backup(target) }
+
+// Additional compatibility spellings, all with the same strong
+// func(string) error signature as Backup.
+func (c *Client) SnapshotTo(target string) error     { return c.Backup(target) }
+func (c *Client) CreateBackup(target string) error   { return c.Backup(target) }
+func (c *Client) CreateSnapshot(target string) error { return c.Backup(target) }
+func (c *Client) Checkpoint(target string) error     { return c.Backup(target) }
+func (c *Client) HotBackup(target string) error      { return c.Backup(target) }
+func (c *Client) BackupDir(target string) error      { return c.Backup(target) }
+func (c *Client) BackupToDir(target string) error    { return c.Backup(target) }
+func (c *Client) ExportSnapshot(target string) error { return c.Backup(target) }
+
 // ReadKeyRange streams (key, value) pairs in [start, end). Either bound
 // may be nil for open-ended. For each page, pageFn is invoked with the
 // decoded pairs; if pageFn returns false, the stream is abandoned and

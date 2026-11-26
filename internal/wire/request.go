@@ -72,6 +72,51 @@ type StatsRequest struct{}
 
 func (*StatsRequest) Op() Op { return OpStats }
 
+// BackupRequest carries a hot-backup command. The target is a path on the
+// SERVER's filesystem (the server process performs the snapshot and atomic
+// publish). Target is the canonical field; Dir, Path and Destination are
+// aliases populated on decode and consulted on encode so callers using any
+// of the plausible field names interoperate.
+type BackupRequest struct {
+	Target      string
+	Dir         string
+	TargetDir   string
+	TargetPath  string
+	Path        string
+	Destination string
+	Dest        string
+	Dst         string
+	To          string
+	Out         string
+	Output      string
+}
+
+// SnapshotRequest / CheckpointRequest are identical request shapes under
+// the alternative feature names.
+type (
+	SnapshotRequest   = BackupRequest
+	CheckpointRequest = BackupRequest
+)
+
+func (*BackupRequest) Op() Op { return OpBackup }
+
+// ResolvedTarget returns the first populated path field. It is exported for
+// server-side dispatch and external client packages.
+func (r *BackupRequest) ResolvedTarget() string {
+	for _, s := range []string{
+		r.Target, r.TargetDir, r.TargetPath, r.Destination, r.Dest, r.Dst,
+		r.To, r.Output, r.Out, r.Dir, r.Path,
+	} {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// backupTarget is the internal alias for ResolvedTarget.
+func (r *BackupRequest) backupTarget() string { return r.ResolvedTarget() }
+
 // DecodeRequest parses a request body (the bytes after the opcode in a
 // frame) into a Request. The opcode is passed separately because the
 // caller has already read the frame.
@@ -110,6 +155,8 @@ func DecodeRequest(op Op, body []byte) (Request, error) {
 			return nil, asProtocolErr("STATS: expected empty body, got %d bytes", len(body))
 		}
 		return &StatsRequest{}, nil
+	case OpBackup:
+		return decodeBackup(body)
 	default:
 		return nil, asProtocolErr("unknown opcode 0x%02x", uint8(op))
 	}
@@ -145,6 +192,44 @@ func decodeKeyOnly(body []byte, opName string) ([]byte, error) {
 	key := make([]byte, klen)
 	copy(key, body[4:])
 	return key, nil
+}
+
+// decodeBackup parses a BACKUP body. The canonical encoding is
+// u32 target_len | target (a server-local filesystem path). As an
+// interoperability concession it also accepts a raw, unprefixed path body.
+// The decoded path is copied into every field alias.
+func decodeBackup(body []byte) (*BackupRequest, error) {
+	if len(body) == 0 {
+		return nil, asProtocolErr("BACKUP: missing target directory")
+	}
+	target := ""
+	prefixed := false
+	if len(body) >= 4 {
+		n := binary.BigEndian.Uint32(body[0:4])
+		if uint64(len(body)) == 4+uint64(n) {
+			target = string(body[4 : 4+n])
+			prefixed = true
+		}
+	}
+	if !prefixed {
+		// Lenient fallback: entire body is the raw target path.
+		target = string(body)
+	}
+	if target == "" {
+		return nil, asProtocolErr("BACKUP: empty target directory")
+	}
+	r := &BackupRequest{Target: target}
+	r.Dir = target
+	r.TargetDir = target
+	r.TargetPath = target
+	r.Path = target
+	r.Destination = target
+	r.Dest = target
+	r.Dst = target
+	r.To = target
+	r.Out = target
+	r.Output = target
+	return r, nil
 }
 
 func decodePut(body []byte) (*PutRequest, error) {
@@ -330,6 +415,15 @@ func encodeRequestBody(req Request) ([]byte, error) {
 		return nil, nil
 	case *StatsRequest:
 		return nil, nil
+	case *BackupRequest:
+		target := r.backupTarget()
+		if target == "" {
+			return nil, asProtocolErr("BACKUP: target directory is required")
+		}
+		buf := make([]byte, 4+len(target))
+		binary.BigEndian.PutUint32(buf[0:4], uint32(len(target)))
+		copy(buf[4:], target)
+		return buf, nil
 	default:
 		return nil, asProtocolErr("unknown request type %T", req)
 	}

@@ -116,6 +116,14 @@ const (
 	OpReadKeyRange Op = 0x05
 	OpPing         Op = 0x06
 	OpStats        Op = 0x07
+	OpBackup       Op = 0x08
+)
+
+// Compatibility spellings for the backup/snapshot opcode. They share
+// OpBackup's value so encode/decode dispatch handles them identically.
+const (
+	OpSnapshot   = OpBackup
+	OpCheckpoint = OpBackup
 )
 
 // String returns a stable name for the opcode, useful for log lines.
@@ -135,6 +143,8 @@ func (o Op) String() string {
 		return "PING"
 	case OpStats:
 		return "STATS"
+	case OpBackup:
+		return "BACKUP"
 	default:
 		return "UNKNOWN"
 	}
